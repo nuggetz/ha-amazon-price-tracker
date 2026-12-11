@@ -30,6 +30,7 @@ from .const import (
     PRODUCT_ROOT_SELECTORS,
     TITLE_SELECTORS,
     WISHLIST_ID_RE,
+    product_key,
 )
 from .exceptions import AmazonBlockedError, AmazonCaptchaError
 from .history import PriceHistory
@@ -356,6 +357,7 @@ class AmazonPriceCoordinator(DataUpdateCoordinator[dict]):
         self.asin = asin
         self.product_name = name
         self.marketplace = marketplace
+        self.product_key = product_key(marketplace, asin)
         self._market_config = DOMAIN_CONFIG.get(marketplace, DOMAIN_CONFIG[DEFAULT_MARKETPLACE])
         self.history = history
         # True when the last failure was Amazon blocking us rather than a
@@ -422,7 +424,7 @@ class AmazonPriceCoordinator(DataUpdateCoordinator[dict]):
         # fetch that came back without a price contributes nothing — a missing
         # price is not a cheap one.
         if self.history is not None and price is not None:
-            self.history.async_add_sample(self.asin, price)
+            self.history.async_add_sample(self.product_key, price)
 
         jitter = random.uniform(-JITTER_SECONDS, JITTER_SECONDS)
         self.update_interval = timedelta(seconds=BASE_INTERVAL_SECONDS + jitter)

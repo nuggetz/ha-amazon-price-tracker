@@ -18,6 +18,7 @@ from .const import (
     HISTORY,
     HISTORY_MIN_DAYS,
     WISHLIST_ID_RE,
+    product_key,
 )
 from .exceptions import AmazonBlockedError
 from .session import async_get_session
@@ -92,7 +93,7 @@ def _validate_asin(raw: str) -> str:
 
 class AmazonPriceTrackerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
-    MINOR_VERSION = 2
+    MINOR_VERSION = 3
 
     @staticmethod
     @callback
@@ -120,10 +121,12 @@ class AmazonPriceTrackerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except ValueError:
                 errors["asin"] = "invalid_asin"
             else:
-                await self.async_set_unique_id(asin)
+                marketplace = user_input.get("marketplace", DEFAULT_MARKETPLACE)
+                # The same ASIN on another marketplace is another product
+                # (issue #17): only the pair is refused twice.
+                await self.async_set_unique_id(product_key(marketplace, asin))
                 self._abort_if_unique_id_configured()
 
-                marketplace = user_input.get("marketplace", DEFAULT_MARKETPLACE)
                 if not await self._check_reachable(asin, marketplace):
                     errors["base"] = "cannot_connect"
 
@@ -238,7 +241,8 @@ class AmazonPriceTrackerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, import_data: dict[str, Any]) -> FlowResult:
         """Create an entry from the import_wishlist service — no network check."""
         asin = import_data["asin"]
-        await self.async_set_unique_id(asin)
+        marketplace = import_data.get("marketplace", DEFAULT_MARKETPLACE)
+        await self.async_set_unique_id(product_key(marketplace, asin))
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title=import_data.get("name", asin),
@@ -315,14 +319,17 @@ class AmazonPriceTrackerOptionsFlow(config_entries.OptionsFlow):
         anything, and this form is where the user decides to use one — so the
         wait belongs here, not in a silent sensor that simply never fires.
         """
-        asin = self._config_entry.data["asin"]
+        key = product_key(
+            self._config_entry.data.get("marketplace", DEFAULT_MARKETPLACE),
+            self._config_entry.data["asin"],
+        )
         history = self.hass.data.get(DOMAIN, {}).get(HISTORY)
 
         if history is None:
             return "No price history has been collected yet."
 
-        days = history.coverage_days(asin)
-        if (reference := history.reference_price(asin)) is not None:
+        days = history.coverage_days(key)
+        if (reference := history.reference_price(key)) is not None:
             return (
                 f"Usual price so far: {reference} {currency}, "
                 f"the median of {days} days."

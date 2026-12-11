@@ -26,6 +26,7 @@ from .const import (
     MODE_PERCENT,
     STATUS_COLLECTING,
     STATUS_READY,
+    product_key,
 )
 from .coordinator import AmazonPriceCoordinator
 
@@ -82,7 +83,8 @@ class AmazonPriceSensor(CoordinatorEntity[AmazonPriceCoordinator], RestoreSensor
         # True, so None behaves like "was above": coming back from unknown with
         # a price under the threshold is a crossing.
         self._below_threshold: bool | None = None
-        self._attr_unique_id = f"amazon_price_{self._asin}"
+        self._key = product_key(marketplace, self._asin)
+        self._attr_unique_id = f"amazon_price_{self._key}"
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -175,7 +177,7 @@ class AmazonPriceSensor(CoordinatorEntity[AmazonPriceCoordinator], RestoreSensor
         """The product's usual price, or None while the window is filling."""
         if self._history is None:
             return None
-        return self._history.reference_price(self._asin)
+        return self._history.reference_price(self._key)
 
     @callback
     def _check_alert_threshold(self, price: float | None) -> None:
@@ -273,7 +275,7 @@ class AmazonPriceSensor(CoordinatorEntity[AmazonPriceCoordinator], RestoreSensor
                         STATUS_READY if reference is not None else STATUS_COLLECTING
                     ),
                     "reference_days": (
-                        self._history.coverage_days(self._asin) if self._history else 0
+                        self._history.coverage_days(self._key) if self._history else 0
                     ),
                     "reference_days_required": HISTORY_MIN_DAYS,
                 }
@@ -291,7 +293,7 @@ class AmazonPriceSensor(CoordinatorEntity[AmazonPriceCoordinator], RestoreSensor
         name = self._entry.options.get("name", self._entry.data["name"])
         marketplace = self._entry.data.get("marketplace", DEFAULT_MARKETPLACE)
         return DeviceInfo(
-            identifiers={(DOMAIN, self._asin)},
+            identifiers={(DOMAIN, self._key)},
             name=name,
             manufacturer=f"Amazon ({marketplace})",
             model=self._asin,

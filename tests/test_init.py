@@ -5,9 +5,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.amazon_price_tracker.const import DOMAIN, SESSIONS
+from custom_components.amazon_price_tracker.const import (
+    DOMAIN,
+    HISTORY,
+    SESSIONS,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
 from custom_components.amazon_price_tracker.exceptions import AmazonBlockedError
 
 # Amazon's "Continue shopping" wall, served with HTTP 200
@@ -137,7 +145,7 @@ async def test_an_amazon_be_entry_moves_to_amazon_com_be(hass):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entry.data["marketplace"] == "amazon.com.be"
     assert "amazon.com.be" in hass.data[DOMAIN][SESSIONS]
 
@@ -152,5 +160,89 @@ async def test_migration_leaves_other_marketplaces_alone(hass, entry):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    assert entry.minor_version == 2
+    assert entry.minor_version == 3
     assert entry.data["marketplace"] == "amazon.it"
+
+
+async def test_a_0_6_entry_is_rekeyed_on_asin_and_marketplace(hass, hass_storage):
+    """Issue #17: everything keyed on the bare ASIN moves, and nothing is lost.
+
+    The entity keeps its entity_id — the Recorder, min_price and the user's
+    automations hang off it — and the price history keeps its window.
+    """
+    asin, key = "B09FKN79QR", "amazon.de_B09FKN79QR"
+    hass_storage[STORAGE_KEY] = {
+        "version": STORAGE_VERSION,
+        "data": {asin: {"days": {"2026-12-01": 99.0}, "pending_day": None, "pending": []}},
+    }
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Old Product",
+        data={"asin": asin, "name": "Old Product", "marketplace": "amazon.de"},
+        unique_id=asin,
+        version=1,
+        minor_version=2,
+    )
+    entry.add_to_hass(hass)
+
+    entities = er.async_get(hass)
+    entity = entities.async_get_or_create(
+        "sensor", DOMAIN, f"amazon_price_{asin}",
+        config_entry=entry, suggested_object_id="old_product",
+    )
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, asin)}
+    )
+
+    with patch(
+        "custom_components.amazon_price_tracker.session.AmazonSession.async_get",
+        AsyncMock(return_value=_response(BLOCKED_PAGE)),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.minor_version == 3
+    assert entry.unique_id == key
+
+    moved = entities.async_get(entity.entity_id)
+    assert moved.unique_id == f"amazon_price_{key}"
+    assert moved.entity_id == "sensor.old_product"
+    assert hass.states.get("sensor.old_product") is not None
+
+    assert dr.async_get(hass).async_get(device.id).identifiers == {(DOMAIN, key)}
+
+    data = hass.data[DOMAIN][HISTORY]._data
+    assert asin not in data
+    assert data[key]["days"] == {"2026-12-01": 99.0}
+
+
+async def test_one_asin_on_two_marketplaces_is_two_sensors(hass):
+    """Issue #17: two entries, two entities, two devices — nothing shared."""
+    entries = []
+    for marketplace in ("amazon.it", "amazon.de"):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title=f"Product {marketplace}",
+            data={"asin": "B09FKN79QR", "name": f"Product {marketplace}", "marketplace": marketplace},
+            unique_id=f"{marketplace}_B09FKN79QR",
+            version=1,
+            minor_version=3,
+        )
+        entry.add_to_hass(hass)
+        entries.append(entry)
+
+    with patch(
+        "custom_components.amazon_price_tracker.session.AmazonSession.async_get",
+        AsyncMock(return_value=_response(BLOCKED_PAGE)),
+    ):
+        # Setting up the first one sets up the domain, and with it the second.
+        assert await hass.config_entries.async_setup(entries[0].entry_id)
+        await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    sensors = [
+        e for entry in entries
+        for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    ]
+    assert len({e.unique_id for e in sensors}) == 2
+    assert len({e.device_id for e in sensors}) == 2
