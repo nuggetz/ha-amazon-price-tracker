@@ -95,6 +95,16 @@ DOMAIN_CONFIG: dict[str, dict] = {
 
 DEFAULT_MARKETPLACE = "amazon.it"
 
+
+def product_key(marketplace: str, asin: str) -> str:
+    """What identifies a tracked product: the ASIN *on one marketplace*.
+
+    An ASIN is the same on every Amazon store, so the ASIN alone cannot tell
+    the German offer from the Italian one (issue #17). The config entry, the
+    entity, the device and the price history are all keyed on this.
+    """
+    return f"{marketplace}_{asin}"
+
 # The product's own block. Amazon injects other products into the same page —
 # the "consider these alternative items" strip above the listing, sponsored
 # rows, related-item carousels — and every one of them carries .a-price nodes.

@@ -285,7 +285,7 @@ def _arm_history(hass, daily_price, days=HISTORY_MIN_DAYS):
     it and change nothing.
     """
     today = dt_util.utcnow().date()
-    hass.data[DOMAIN][HISTORY]._data["B09FKN79QR"] = {
+    hass.data[DOMAIN][HISTORY]._data["amazon.it_B09FKN79QR"] = {
         "days": {
             (today - timedelta(days=offset)).isoformat(): daily_price
             for offset in range(1, days + 1)

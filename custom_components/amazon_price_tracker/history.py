@@ -25,7 +25,7 @@ SAVE_DELAY = 60
 
 
 class PriceHistory:
-    """Per-ASIN daily price history, kept in .storage.
+    """Per-product daily price history, kept in .storage.
 
     Not in state attributes: the window would ride along on every state write
     and land in the Recorder each time. Not read back from the Recorder either —
@@ -112,6 +112,19 @@ class PriceHistory:
         """
         if self._data.pop(asin, None) is not None:
             self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
+    @callback
+    def async_rename(self, old_key: str, new_key: str) -> None:
+        """Move a product's history to a new key, keeping what was collected.
+
+        Used once, when products stopped being keyed on the bare ASIN: losing
+        the window there would restart every user's two-week warm-up.
+        """
+        if old_key == new_key or old_key not in self._data:
+            return
+        record = self._data.pop(old_key)
+        self._data.setdefault(new_key, record)
+        self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
     # --- internals ---------------------------------------------------------
 

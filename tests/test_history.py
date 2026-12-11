@@ -172,9 +172,19 @@ async def test_removing_the_only_product_forgets_it(hass, hass_storage):
     # Writes are normally coalesced; force the pending one out to disk so the
     # test is looking at the stored history and not at memory.
     await hass.data[DOMAIN][HISTORY].async_flush()
-    assert ASIN in hass_storage[STORAGE_KEY]["data"]
+    assert f"amazon.it_{ASIN}" in hass_storage[STORAGE_KEY]["data"]
 
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert ASIN not in hass_storage[STORAGE_KEY]["data"]
+    assert f"amazon.it_{ASIN}" not in hass_storage[STORAGE_KEY]["data"]
+
+
+async def test_rename_keeps_the_window(history):
+    """Re-keying to ASIN + marketplace (#17) must not restart the warm-up."""
+    today = _feed(history, [100.0] * HISTORY_MIN_DAYS)
+
+    history.async_rename(ASIN, f"amazon.it_{ASIN}")
+
+    assert history.reference_price(ASIN, now=today) is None
+    assert history.reference_price(f"amazon.it_{ASIN}", now=today) == 100.0

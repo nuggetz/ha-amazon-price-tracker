@@ -7,9 +7,10 @@ import httpx
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, SOURCE_IMPORT
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
@@ -19,6 +20,7 @@ from .const import (
     DOMAIN_CONFIG,
     HISTORY,
     WISHLIST_ID_RE,
+    product_key,
 )
 from .coordinator import AmazonPriceCoordinator, parse_wishlist_page
 from .exceptions import AmazonBlockedError
@@ -62,7 +64,46 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
         hass.config_entries.async_update_entry(entry, data=data, minor_version=2)
 
+    if entry.minor_version < 3:
+        await _async_key_on_marketplace(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=3)
+
     return True
+
+
+async def _async_key_on_marketplace(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Re-key a product from its bare ASIN to ASIN + marketplace (issue #17).
+
+    The ASIN is the same on every Amazon store, so keying on it alone refused
+    the same product on a second marketplace. Every key moves together — entry,
+    entity, device and price history — and the entity keeps its entity_id, so
+    the Recorder history, min_price and the user's automations carry on.
+    """
+    asin = entry.data["asin"]
+    key = product_key(entry.data.get("marketplace", DEFAULT_MARKETPLACE), asin)
+
+    if entry.unique_id == asin:
+        hass.config_entries.async_update_entry(entry, unique_id=key)
+
+    old_uid, new_uid = f"amazon_price_{asin}", f"amazon_price_{key}"
+
+    @callback
+    def _move_entity(entity_entry: er.RegistryEntry) -> dict | None:
+        if entity_entry.unique_id == old_uid:
+            return {"new_unique_id": new_uid}
+        return None
+
+    await er.async_migrate_entries(hass, entry.entry_id, _move_entity)
+
+    devices = dr.async_get(hass)
+    if device := devices.async_get_device(identifiers={(DOMAIN, asin)}):
+        devices.async_update_device(device.id, new_identifiers={(DOMAIN, key)})
+
+    history = hass.data.setdefault(DOMAIN, {}).get(HISTORY)
+    if history is None:
+        history = hass.data[DOMAIN][HISTORY] = PriceHistory(hass)
+    await history.async_load()
+    history.async_rename(asin, key)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -259,7 +300,15 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         history = PriceHistory(hass)
         await history.async_load()
 
-    history.async_remove(entry.data["asin"])
+    asin = entry.data["asin"]
+    # An entry that never got as far as migrating still has its history under
+    # the bare ASIN; one that did has it under the product key.
+    if entry.minor_version < 3:
+        history.async_remove(asin)
+    else:
+        history.async_remove(
+            product_key(entry.data.get("marketplace", DEFAULT_MARKETPLACE), asin)
+        )
     await history.async_flush()
 
 

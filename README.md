@@ -10,6 +10,9 @@
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=nuggetz&repository=ha-amazon-price-tracker&category=integration)
 
+> [!IMPORTANT]
+> **Upgrading to 0.7.0: nothing to do, but don't go back.** Products are now identified by ASIN *and* marketplace, so the same product can be tracked on several stores. Existing products are migrated automatically on first start: entity IDs, minimum price, price history and automations are kept. After that, do not downgrade to 0.6.x — it would not recognise the migrated sensors and would create duplicates with a `_2` suffix.
+
 Track Amazon product prices directly in Home Assistant — no PA-API or third-party account required.
 
 Each product is exposed as a sensor whose state is the current price. Price history is stored natively by the HA Recorder, so you get built-in graphs for free. Alerts are handled by standard HA automations.
@@ -22,6 +25,7 @@ Each product is exposed as a sensor whose state is the current price. Price hist
 - **Auto-detected default marketplace**: the marketplace dropdown pre-selects the one matching your Home Assistant country setting — no manual change needed for non-Italian installs
 - Scrapes product pages without an Amazon account (JSON-LD first, CSS selectors as fallback)
 - One sensor per product, added via UI Config Flow — edit name and alert threshold at any time via Options Flow
+- **Compare marketplaces**: add the same ASIN once per store (e.g. amazon.de and amazon.it) and each gets its own sensor, history and alert
 - Alerts on a **fixed price, a percentage below the product's usual price** (30-day median), **or both at once**, fired as an event the moment the price crosses
 - Tracks historical minimum price, persisted across HA restarts
 - Real-time stock status: `is_available` bool + `availability_text` from Amazon (e.g. "Only 2 left in stock")

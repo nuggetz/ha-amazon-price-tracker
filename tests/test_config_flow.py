@@ -163,6 +163,30 @@ async def test_add_product_duplicate_aborts(
     assert result["reason"] == "already_configured"
 
 
+async def test_same_asin_on_another_marketplace_is_a_new_product(
+    hass: HomeAssistant, mock_setup_entry, mock_reachable
+):
+    """Issue #17: an ASIN is the same on every store, the offer is not."""
+    for marketplace in ("amazon.it", "amazon.de"):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": "add_product"}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"asin": "B09FKN79QR", "name": "Test Product", "marketplace": marketplace},
+        )
+        assert result["type"] == FlowResultType.CREATE_ENTRY
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert {e.unique_id for e in entries} == {
+        "amazon.it_B09FKN79QR",
+        "amazon.de_B09FKN79QR",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Step: import_wishlist
 # ---------------------------------------------------------------------------
